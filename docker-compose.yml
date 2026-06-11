@@ -1,0 +1,61 @@
+# =============================================================================
+# NetScan OCR — docker-compose.yml
+# =============================================================================
+# Orquesta el contenedor de la aplicación con:
+#   - Build contextual desde el Dockerfile local
+#   - Mapeo de puerto 3000 host → 3000 contenedor
+#   - Volumen persistente para imágenes subidas (uploads/)
+#
+# Comandos rápidos:
+#   docker compose build          → Construir la imagen
+#   docker compose up -d          → Levantar en segundo plano
+#   docker compose logs -f        → Ver logs en tiempo real
+#   docker compose down           → Detener y eliminar contenedor
+#   docker compose down --volumes → Detener y eliminar volúmenes también
+# =============================================================================
+
+services:
+  # ─── Servicio principal: API OCR ─────────────────────────────────────────────
+  api-ocr:
+    # Build contextual: usa el Dockerfile de la raíz del proyecto.
+    # El contexto es "." por lo que Docker puede acceder a todos los
+    # archivos del proyecto al construir la imagen.
+    build:
+      context: .
+      dockerfile: Dockerfile
+
+    # Nombre del contenedor para identificarlo fácilmente con docker ps / docker logs.
+    container_name: netscan-ocr-api
+
+    # Política de reinicio: el contenedor se reinicia automáticamente si falla
+    # o si el sistema se reinicia, pero NO si se detiene manualmente con
+    # docker compose stop / docker compose down.
+    restart: unless-stopped
+
+    # ─── Mapeo de puertos ───────────────────────────────────────────────────────
+    # "HOST:CONTENEDOR" — expone el puerto 3000 del contenedor al 3000 del host.
+    # Accede a la aplicación en: http://localhost:3000
+    ports:
+      - "3000:3000"
+
+    # ─── Volúmenes ──────────────────────────────────────────────────────────────
+    # Montaje de bind-mount para la carpeta uploads/:
+    #   - ./uploads (host) → /usr/src/app/uploads (contenedor)
+    #
+    # Por qué es crítico este volumen:
+    #   - Sin él, las imágenes subidas existirían solo dentro del contenedor
+    #     y se perderían al hacer "docker compose down" o al recrear el contenedor.
+    #   - Con él, las imágenes persisten en el filesystem del host independientemente
+    #     del ciclo de vida del contenedor.
+    #   - También permite inspeccionar las imágenes procesadas directamente
+    #     desde el host sin entrar al contenedor.
+    volumes:
+      - ./uploads:/usr/src/app/uploads
+
+    # ─── Variables de entorno en runtime ────────────────────────────────────────
+    # Estas variables son leídas por la aplicación al arrancar.
+    # NODE_ENV=production ya está definido en el Dockerfile (ENV),
+    # pero se puede sobrescribir aquí si fuera necesario.
+    environment:
+      - NODE_ENV=production
+      - PORT=3000

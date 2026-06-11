@@ -1,0 +1,984 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="PoC de extracción de datos de imágenes de escáneres de red mediante OCR y visión por computadora, sin IA en la nube." />
+  <title>NetScan OCR — Extracción de Métricas de Red</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <style>
+    /* ═══════════════════════════════════════════════════════
+       DESIGN TOKENS — Variables globales del sistema
+    ═══════════════════════════════════════════════════════ */
+    :root {
+      --color-bg:          #080c14;
+      --color-surface:     #0d1424;
+      --color-surface-2:   #111827;
+      --color-border:      rgba(99, 179, 237, 0.12);
+      --color-border-glow: rgba(99, 179, 237, 0.35);
+
+      --color-accent:      #38bdf8;
+      --color-accent-dim:  rgba(56, 189, 248, 0.15);
+      --color-accent-glow: rgba(56, 189, 248, 0.4);
+      --color-teal:        #2dd4bf;
+      --color-violet:      #818cf8;
+      --color-green:       #4ade80;
+      --color-amber:       #fbbf24;
+      --color-red:         #f87171;
+
+      --color-text-primary:   #e2e8f0;
+      --color-text-secondary: #94a3b8;
+      --color-text-muted:     #475569;
+
+      --radius-sm: 6px;
+      --radius-md: 12px;
+      --radius-lg: 18px;
+      --radius-xl: 24px;
+
+      --shadow-glow: 0 0 40px rgba(56, 189, 248, 0.08);
+      --shadow-card: 0 4px 24px rgba(0, 0, 0, 0.4);
+
+      --transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+    }
+
+    /* ═══════════════════════════════════════════════════════
+       RESET Y BASE
+    ═══════════════════════════════════════════════════════ */
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    html { scroll-behavior: smooth; }
+
+    body {
+      font-family: 'Inter', system-ui, sans-serif;
+      background-color: var(--color-bg);
+      color: var(--color-text-primary);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      overflow-x: hidden;
+    }
+
+    /* ═══════════════════════════════════════════════════════
+       FONDO ANIMADO (partículas de red)
+    ═══════════════════════════════════════════════════════ */
+    .bg-grid {
+      position: fixed;
+      inset: 0;
+      z-index: 0;
+      background-image:
+        linear-gradient(rgba(56, 189, 248, 0.03) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(56, 189, 248, 0.03) 1px, transparent 1px);
+      background-size: 40px 40px;
+      pointer-events: none;
+    }
+
+    .bg-orb {
+      position: fixed;
+      border-radius: 50%;
+      filter: blur(80px);
+      pointer-events: none;
+      z-index: 0;
+    }
+    .bg-orb-1 {
+      width: 500px; height: 500px;
+      background: radial-gradient(circle, rgba(56, 189, 248, 0.08) 0%, transparent 70%);
+      top: -150px; left: -150px;
+      animation: float-orb 8s ease-in-out infinite;
+    }
+    .bg-orb-2 {
+      width: 400px; height: 400px;
+      background: radial-gradient(circle, rgba(129, 140, 248, 0.06) 0%, transparent 70%);
+      bottom: -100px; right: -100px;
+      animation: float-orb 10s ease-in-out infinite reverse;
+    }
+
+    @keyframes float-orb {
+      0%, 100% { transform: translate(0, 0) scale(1); }
+      50%       { transform: translate(20px, 30px) scale(1.05); }
+    }
+
+    /* ═══════════════════════════════════════════════════════
+       LAYOUT PRINCIPAL
+    ═══════════════════════════════════════════════════════ */
+    .app-wrapper {
+      position: relative;
+      z-index: 1;
+      max-width: 1400px;
+      margin: 0 auto;
+      padding: 24px 32px 48px;
+      flex: 1;
+    }
+
+    /* ═══════════════════════════════════════════════════════
+       HEADER
+    ═══════════════════════════════════════════════════════ */
+    .app-header {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      padding: 48px 0 40px;
+      gap: 12px;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 12px;
+      background: var(--color-accent-dim);
+      border: 1px solid var(--color-border-glow);
+      border-radius: 100px;
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--color-accent);
+    }
+
+    .badge-dot {
+      width: 6px; height: 6px;
+      background: var(--color-accent);
+      border-radius: 50%;
+      animation: pulse 2s ease-in-out infinite;
+    }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50%       { opacity: 0.5; transform: scale(0.8); }
+    }
+
+    .app-title {
+      font-size: clamp(2rem, 5vw, 3.2rem);
+      font-weight: 700;
+      line-height: 1.1;
+      background: linear-gradient(135deg, #e2e8f0 0%, #38bdf8 50%, #818cf8 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      background-clip: text;
+    }
+
+    .app-subtitle {
+      font-size: 1rem;
+      color: var(--color-text-secondary);
+      max-width: 600px;
+      line-height: 1.6;
+    }
+
+    /* ═══════════════════════════════════════════════════════
+       PANEL DE CARGA (Upload Panel)
+    ═══════════════════════════════════════════════════════ */
+    .upload-panel {
+      background: var(--color-surface);
+      border: 1px solid var(--color-border);
+      border-radius: var(--radius-xl);
+      padding: 28px 32px;
+      margin-bottom: 28px;
+      box-shadow: var(--shadow-card);
+      display: flex;
+      align-items: center;
+      gap: 20px;
+      flex-wrap: wrap;
+      transition: var(--transition);
+    }
+
+    .upload-panel:hover {
+      border-color: var(--color-border-glow);
+      box-shadow: var(--shadow-card), var(--shadow-glow);
+    }
+
+    .upload-icon {
+      width: 52px; height: 52px;
+      background: var(--color-accent-dim);
+      border: 1px solid var(--color-border-glow);
+      border-radius: var(--radius-md);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 22px;
+      flex-shrink: 0;
+    }
+
+    .upload-info {
+      flex: 1;
+      min-width: 200px;
+    }
+
+    .upload-title {
+      font-size: 0.95rem;
+      font-weight: 600;
+      color: var(--color-text-primary);
+      margin-bottom: 4px;
+    }
+
+    .upload-hint {
+      font-size: 0.8rem;
+      color: var(--color-text-muted);
+    }
+
+    .upload-controls {
+      display: flex;
+      gap: 12px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+
+    /* Input file personalizado */
+    .file-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 10px 18px;
+      background: var(--color-surface-2);
+      border: 1px dashed var(--color-border-glow);
+      border-radius: var(--radius-md);
+      cursor: pointer;
+      font-size: 0.875rem;
+      font-weight: 500;
+      color: var(--color-accent);
+      transition: var(--transition);
+      white-space: nowrap;
+    }
+
+    .file-label:hover {
+      background: var(--color-accent-dim);
+      border-style: solid;
+      transform: translateY(-1px);
+    }
+
+    #fileInput {
+      display: none;
+    }
+
+    .file-name {
+      font-size: 0.8rem;
+      color: var(--color-text-secondary);
+      font-family: 'JetBrains Mono', monospace;
+      max-width: 200px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    /* Botón de procesar */
+    #btnProcess {
+      padding: 11px 28px;
+      background: linear-gradient(135deg, #0ea5e9, #38bdf8);
+      color: #0f172a;
+      font-weight: 700;
+      font-size: 0.9rem;
+      border: none;
+      border-radius: var(--radius-md);
+      cursor: pointer;
+      transition: var(--transition);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      white-space: nowrap;
+      font-family: 'Inter', sans-serif;
+      letter-spacing: 0.02em;
+    }
+
+    #btnProcess:hover:not(:disabled) {
+      transform: translateY(-2px);
+      box-shadow: 0 8px 24px var(--color-accent-glow);
+      background: linear-gradient(135deg, #38bdf8, #7dd3fc);
+    }
+
+    #btnProcess:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+      transform: none;
+    }
+
+    #btnProcess .spinner {
+      display: none;
+      width: 14px; height: 14px;
+      border: 2px solid rgba(15, 23, 42, 0.3);
+      border-top-color: #0f172a;
+      border-radius: 50%;
+      animation: spin 0.7s linear infinite;
+    }
+
+    #btnProcess.loading .spinner { display: block; }
+    #btnProcess.loading .btn-text { display: none; }
+
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* ═══════════════════════════════════════════════════════
+       SPLIT VIEW — Dos columnas
+    ═══════════════════════════════════════════════════════ */
+    .split-view {
+      display: flex;
+      gap: 24px;
+    }
+
+    .panel {
+      flex: 1;
+      background: var(--color-surface);
+      border: 1px solid var(--color-border);
+      border-radius: var(--radius-xl);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      box-shadow: var(--shadow-card);
+      transition: var(--transition);
+      min-height: 520px;
+    }
+
+    .panel:hover {
+      border-color: var(--color-border-glow);
+    }
+
+    .panel-header {
+      padding: 16px 24px;
+      border-bottom: 1px solid var(--color-border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      background: linear-gradient(135deg, rgba(255,255,255,0.02), transparent);
+    }
+
+    .panel-title {
+      font-size: 0.8rem;
+      font-weight: 600;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--color-text-secondary);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .panel-title-dot {
+      width: 8px; height: 8px;
+      border-radius: 50%;
+    }
+
+    .panel-body {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      position: relative;
+    }
+
+    /* ═══════════════════════════════════════════════════════
+       COLUMNA IZQUIERDA — Vista previa de imagen
+    ═══════════════════════════════════════════════════════ */
+    .preview-panel .panel-title-dot { background: var(--color-teal); }
+
+    #imagePreview {
+      max-width: 100%;
+      max-height: 440px;
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      border-radius: var(--radius-md);
+      display: none;
+    }
+
+    .preview-placeholder {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 14px;
+      color: var(--color-text-muted);
+      text-align: center;
+    }
+
+    .preview-placeholder-icon {
+      font-size: 3rem;
+      opacity: 0.4;
+    }
+
+    .preview-placeholder p {
+      font-size: 0.85rem;
+      line-height: 1.5;
+    }
+
+    /* ═══════════════════════════════════════════════════════
+       COLUMNA DERECHA — Resultados
+    ═══════════════════════════════════════════════════════ */
+    .results-panel .panel-title-dot { background: var(--color-violet); }
+
+    .results-panel .panel-body {
+      align-items: flex-start;
+      padding: 0;
+      overflow: hidden;
+    }
+
+    /* Estado vacío */
+    .results-placeholder {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 14px;
+      color: var(--color-text-muted);
+      text-align: center;
+      width: 100%;
+      padding: 48px 24px;
+    }
+
+    .results-placeholder-icon { font-size: 3rem; opacity: 0.4; }
+
+    /* Métricas destacadas */
+    .metrics-summary {
+      display: none;
+      width: 100%;
+      padding: 20px 24px;
+      border-bottom: 1px solid var(--color-border);
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+
+    .metric-card {
+      flex: 1;
+      min-width: 120px;
+      background: var(--color-surface-2);
+      border: 1px solid var(--color-border);
+      border-radius: var(--radius-md);
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      transition: var(--transition);
+    }
+
+    .metric-card:hover {
+      border-color: var(--color-border-glow);
+      transform: translateY(-1px);
+    }
+
+    .metric-label {
+      font-size: 0.7rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--color-text-muted);
+    }
+
+    .metric-value {
+      font-size: 1.4rem;
+      font-weight: 700;
+      font-family: 'JetBrains Mono', monospace;
+      line-height: 1;
+    }
+
+    .metric-unit {
+      font-size: 0.75rem;
+      color: var(--color-text-secondary);
+    }
+
+    .metric-signal .metric-value { color: var(--color-teal); }
+    .metric-capacity .metric-value { color: var(--color-violet); }
+    .metric-time .metric-value { color: var(--color-amber); font-size: 0.85rem; }
+
+    /* JSON output */
+    .json-output-wrapper {
+      flex: 1;
+      width: 100%;
+      overflow: auto;
+      padding: 20px 24px;
+    }
+
+    #jsonOutput {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.78rem;
+      line-height: 1.7;
+      color: var(--color-text-secondary);
+      white-space: pre;
+      background: transparent;
+      border: none;
+      width: 100%;
+    }
+
+    /* Coloreado de JSON */
+    .json-key    { color: #93c5fd; }
+    .json-string { color: #86efac; }
+    .json-number { color: #fbbf24; }
+    .json-null   { color: #f87171; }
+    .json-bool   { color: #c084fc; }
+
+    /* Estado de carga */
+    .status-processing {
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      gap: 16px;
+      width: 100%;
+      padding: 48px 24px;
+    }
+
+    .processing-spinner {
+      width: 40px; height: 40px;
+      border: 3px solid var(--color-border);
+      border-top-color: var(--color-accent);
+      border-radius: 50%;
+      animation: spin 0.8s linear infinite;
+    }
+
+    .status-processing p {
+      color: var(--color-text-secondary);
+      font-size: 0.875rem;
+    }
+
+    /* Estado de error */
+    .status-error {
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      gap: 12px;
+      width: 100%;
+      padding: 32px 24px;
+      text-align: center;
+    }
+
+    .error-icon { font-size: 2.5rem; }
+    .error-title { color: var(--color-red); font-weight: 600; font-size: 0.95rem; }
+    .error-detail { color: var(--color-text-muted); font-size: 0.82rem; line-height: 1.5; }
+
+    /* ═══════════════════════════════════════════════════════
+       FOOTER
+    ═══════════════════════════════════════════════════════ */
+    .app-footer {
+      position: relative;
+      z-index: 1;
+      text-align: center;
+      padding: 20px 32px;
+      border-top: 1px solid var(--color-border);
+      font-size: 0.78rem;
+      color: var(--color-text-muted);
+      display: flex;
+      justify-content: center;
+      gap: 24px;
+      flex-wrap: wrap;
+    }
+
+    .footer-tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    /* ═══════════════════════════════════════════════════════
+       DRAG & DROP
+    ═══════════════════════════════════════════════════════ */
+    .panel.drag-over {
+      border-color: var(--color-accent);
+      background: linear-gradient(135deg, var(--color-surface), rgba(56,189,248,0.05));
+    }
+
+    /* ═══════════════════════════════════════════════════════
+       RESPONSIVE
+    ═══════════════════════════════════════════════════════ */
+    @media (max-width: 900px) {
+      .app-wrapper { padding: 16px 20px 40px; }
+      .split-view { flex-direction: column; }
+      .panel { min-height: 300px; }
+      .upload-panel { flex-direction: column; align-items: flex-start; }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Fondo decorativo -->
+  <div class="bg-grid" aria-hidden="true"></div>
+  <div class="bg-orb bg-orb-1" aria-hidden="true"></div>
+  <div class="bg-orb bg-orb-2" aria-hidden="true"></div>
+
+  <main class="app-wrapper">
+
+    <!-- ── HEADER ─────────────────────────────────────────── -->
+    <header class="app-header">
+      <span class="badge" role="note">
+        <span class="badge-dot"></span>
+        PoC · Sin IA en la Nube
+      </span>
+      <h1 class="app-title">NetScan OCR</h1>
+      <p class="app-subtitle">
+        Extracción de métricas de red desde imágenes de escáneres mediante
+        <strong>OpenCV</strong> + <strong>Tesseract OCR</strong>.
+        100% local, sin dependencias de servicios en la nube.
+      </p>
+    </header>
+
+    <!-- ── PANEL DE CARGA ─────────────────────────────────── -->
+    <section class="upload-panel" aria-label="Carga de imagen">
+      <div class="upload-icon" aria-hidden="true">📡</div>
+
+      <div class="upload-info">
+        <p class="upload-title">Selecciona una imagen de escáner de red</p>
+        <p class="upload-hint">PNG, JPG, BMP, TIFF — Máximo 20 MB · Arrastra y suelta en la vista previa</p>
+      </div>
+
+      <div class="upload-controls">
+        <label class="file-label" for="fileInput" id="fileLabel">
+          <span>📂</span>
+          <span>Elegir archivo</span>
+        </label>
+        <input
+          type="file"
+          id="fileInput"
+          name="image"
+          accept="image/*"
+          aria-label="Seleccionar imagen de escáner"
+        />
+        <span class="file-name" id="fileName">Sin archivo seleccionado</span>
+        <button id="btnProcess" disabled aria-label="Procesar imagen con OCR">
+          <div class="spinner" aria-hidden="true"></div>
+          <span class="btn-text">⚡ Procesar</span>
+        </button>
+      </div>
+    </section>
+
+    <!-- ── SPLIT VIEW ──────────────────────────────────────── -->
+    <div class="split-view" role="region" aria-label="Resultados del análisis">
+
+      <!-- Columna izquierda: Vista previa -->
+      <article class="panel preview-panel" id="previewPanel" aria-label="Vista previa de imagen">
+        <header class="panel-header">
+          <span class="panel-title">
+            <span class="panel-title-dot"></span>
+            Vista Previa
+          </span>
+          <span id="imgDimensions" style="font-size:0.75rem;color:var(--color-text-muted);"></span>
+        </header>
+        <div class="panel-body">
+          <div class="preview-placeholder" id="previewPlaceholder">
+            <span class="preview-placeholder-icon">🖼️</span>
+            <p>La imagen aparecerá aquí<br/>antes de ser enviada al servidor.</p>
+          </div>
+          <img
+            id="imagePreview"
+            alt="Vista previa de la imagen de escáner seleccionada"
+          />
+        </div>
+      </article>
+
+      <!-- Columna derecha: Resultados -->
+      <article class="panel results-panel" id="resultsPanel" aria-label="Resultados de extracción OCR">
+        <header class="panel-header">
+          <span class="panel-title">
+            <span class="panel-title-dot"></span>
+            Métricas Extraídas
+          </span>
+          <button
+            id="btnCopy"
+            style="display:none; background:none; border:1px solid var(--color-border); color:var(--color-text-secondary); font-size:0.75rem; padding:4px 10px; border-radius:var(--radius-sm); cursor:pointer; transition:var(--transition); font-family:inherit;"
+            aria-label="Copiar JSON al portapapeles"
+          >📋 Copiar</button>
+        </header>
+
+        <!-- Estado: vacío -->
+        <div class="results-placeholder" id="resultsPlaceholder">
+          <span class="results-placeholder-icon">📊</span>
+          <p>Los resultados del OCR<br/>aparecerán aquí en formato JSON.</p>
+        </div>
+
+        <!-- Estado: procesando -->
+        <div class="status-processing" id="statusProcessing" role="status" aria-live="polite">
+          <div class="processing-spinner"></div>
+          <p>Aplicando OpenCV + Tesseract OCR…</p>
+        </div>
+
+        <!-- Estado: error -->
+        <div class="status-error" id="statusError" role="alert">
+          <span class="error-icon">⚠️</span>
+          <p class="error-title">Error en el procesamiento</p>
+          <p class="error-detail" id="errorDetail"></p>
+        </div>
+
+        <!-- Estado: resultados con métricas destacadas -->
+        <div class="metrics-summary" id="metricsSummary">
+          <div class="metric-card metric-signal" id="metricSignal">
+            <span class="metric-label">📶 Señal</span>
+            <span class="metric-value" id="metricSignalValue">—</span>
+            <span class="metric-unit" id="metricSignalUnit"></span>
+          </div>
+          <div class="metric-card metric-capacity" id="metricCapacity">
+            <span class="metric-label">🚀 Capacidad</span>
+            <span class="metric-value" id="metricCapacityValue">—</span>
+            <span class="metric-unit" id="metricCapacityUnit"></span>
+          </div>
+          <div class="metric-card metric-time">
+            <span class="metric-label">🕒 Procesado</span>
+            <span class="metric-value" id="metricTime">—</span>
+          </div>
+        </div>
+
+        <!-- JSON formateado -->
+        <div class="json-output-wrapper" id="jsonOutputWrapper" style="display:none;">
+          <pre id="jsonOutput" aria-label="Respuesta JSON del servidor"></pre>
+        </div>
+      </article>
+
+    </div>
+  </main>
+
+  <!-- ── FOOTER ──────────────────────────────────────────────── -->
+  <footer class="app-footer">
+    <span class="footer-tag">🔧 NestJS + Express</span>
+    <span class="footer-tag">👁️ OpenCV 4</span>
+    <span class="footer-tag">🔤 Tesseract OCR</span>
+    <span class="footer-tag">⚡ 100% Local · Sin IA en la Nube</span>
+  </footer>
+
+  <script>
+    /**
+     * @file Frontend JavaScript para NetScan OCR
+     * @description Maneja la UI de carga de imágenes, preview con FileReader,
+     * comunicación con el backend vía fetch + FormData, y renderizado de resultados.
+     */
+
+    // ── Referencias al DOM ──────────────────────────────────────────────────
+    const fileInput       = document.getElementById('fileInput');
+    const fileNameSpan    = document.getElementById('fileName');
+    const btnProcess      = document.getElementById('btnProcess');
+    const btnCopy         = document.getElementById('btnCopy');
+    const imagePreview    = document.getElementById('imagePreview');
+    const imgDimensions   = document.getElementById('imgDimensions');
+    const previewPlaceholder  = document.getElementById('previewPlaceholder');
+    const resultsPlaceholder  = document.getElementById('resultsPlaceholder');
+    const statusProcessing    = document.getElementById('statusProcessing');
+    const statusError         = document.getElementById('statusError');
+    const errorDetail         = document.getElementById('errorDetail');
+    const metricsSummary      = document.getElementById('metricsSummary');
+    const jsonOutputWrapper   = document.getElementById('jsonOutputWrapper');
+    const jsonOutput          = document.getElementById('jsonOutput');
+    const metricSignalValue   = document.getElementById('metricSignalValue');
+    const metricSignalUnit    = document.getElementById('metricSignalUnit');
+    const metricCapacityValue = document.getElementById('metricCapacityValue');
+    const metricCapacityUnit  = document.getElementById('metricCapacityUnit');
+    const metricTime          = document.getElementById('metricTime');
+    const previewPanel        = document.getElementById('previewPanel');
+
+    let currentFile = null;
+
+    // ── Selección de archivo ────────────────────────────────────────────────
+    fileInput.addEventListener('change', (e) => {
+      const file = e.target.files[0];
+      if (file) handleFileSelected(file);
+    });
+
+    /**
+     * Procesa el archivo seleccionado:
+     * 1. Actualiza el nombre mostrado
+     * 2. Genera vista previa local con FileReader (sin enviar al servidor)
+     * 3. Habilita el botón de procesar
+     */
+    function handleFileSelected(file) {
+      currentFile = file;
+      fileNameSpan.textContent = file.name;
+      btnProcess.disabled = false;
+
+      // Vista previa usando FileReader API (100% cliente, sin red)
+      const reader = new FileReader();
+      reader.onload = (ev) => {
+        imagePreview.src = ev.target.result;
+        imagePreview.style.display = 'block';
+        previewPlaceholder.style.display = 'none';
+
+        // Mostrar dimensiones una vez cargada la imagen
+        imagePreview.onload = () => {
+          imgDimensions.textContent =
+            `${imagePreview.naturalWidth} × ${imagePreview.naturalHeight} px`;
+        };
+      };
+      reader.readAsDataURL(file);
+
+      // Resetear resultados al cambiar de imagen
+      resetResultsPanel();
+    }
+
+    // ── Drag & Drop ─────────────────────────────────────────────────────────
+    previewPanel.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      previewPanel.classList.add('drag-over');
+    });
+
+    previewPanel.addEventListener('dragleave', () => {
+      previewPanel.classList.remove('drag-over');
+    });
+
+    previewPanel.addEventListener('drop', (e) => {
+      e.preventDefault();
+      previewPanel.classList.remove('drag-over');
+      const file = e.dataTransfer.files[0];
+      if (file && file.type.startsWith('image/')) {
+        fileInput.files = e.dataTransfer.files;
+        handleFileSelected(file);
+      }
+    });
+
+    // ── Procesamiento ────────────────────────────────────────────────────────
+    btnProcess.addEventListener('click', processImage);
+
+    /**
+     * Envía la imagen al backend usando fetch + FormData y muestra resultados.
+     * Usa multipart/form-data que permite enviar archivos binarios directamente.
+     */
+    async function processImage() {
+      if (!currentFile) return;
+
+      setUIState('processing');
+
+      const formData = new FormData();
+      formData.append('image', currentFile);
+
+      try {
+        const response = await fetch('/ocr/extract', {
+          method: 'POST',
+          body: formData,
+          // No establecer Content-Type manualmente: el browser lo hace
+          // automáticamente con el boundary correcto para multipart/form-data
+        });
+
+        const data = await response.json();
+
+        if (!response.ok) {
+          throw new Error(data.detalle || data.message || `Error HTTP ${response.status}`);
+        }
+
+        setUIState('success', data);
+
+      } catch (err) {
+        setUIState('error', null, err.message);
+      }
+    }
+
+    // ── Control de estados de UI ─────────────────────────────────────────────
+    /**
+     * Alterna entre los diferentes estados visuales del panel de resultados.
+     * @param {string} state - 'idle' | 'processing' | 'success' | 'error'
+     * @param {object} [data] - Datos de la respuesta del servidor
+     * @param {string} [errMsg] - Mensaje de error
+     */
+    function setUIState(state, data = null, errMsg = '') {
+      // Ocultar todos los estados
+      resultsPlaceholder.style.display    = 'none';
+      statusProcessing.style.display      = 'none';
+      statusError.style.display           = 'none';
+      metricsSummary.style.display        = 'none';
+      jsonOutputWrapper.style.display     = 'none';
+      btnCopy.style.display               = 'none';
+      btnProcess.classList.remove('loading');
+      btnProcess.disabled = false;
+
+      switch (state) {
+        case 'processing':
+          statusProcessing.style.display = 'flex';
+          btnProcess.classList.add('loading');
+          btnProcess.disabled = true;
+          break;
+
+        case 'success':
+          renderResults(data);
+          break;
+
+        case 'error':
+          statusError.style.display = 'flex';
+          errorDetail.textContent = errMsg || 'Error desconocido. Revisa la consola del servidor.';
+          break;
+
+        case 'idle':
+        default:
+          resultsPlaceholder.style.display = 'flex';
+          break;
+      }
+    }
+
+    /**
+     * Renderiza los resultados del servidor en el panel derecho.
+     * Muestra métricas destacadas y el JSON completo formateado y coloreado.
+     * @param {object} data - Objeto JSON de respuesta del servidor
+     */
+    function renderResults(data) {
+      // ── Métricas destacadas ───────────────────────────────────────────────
+      metricsSummary.style.display = 'flex';
+
+      if (data.senal && data.senal.valor !== null) {
+        metricSignalValue.textContent = data.senal.valor;
+        metricSignalUnit.textContent  = data.senal.unidad || '';
+      } else {
+        metricSignalValue.textContent = 'N/D';
+        metricSignalUnit.textContent  = 'No detectado';
+      }
+
+      if (data.capacidad && data.capacidad.valor !== null) {
+        metricCapacityValue.textContent = data.capacidad.valor;
+        metricCapacityUnit.textContent  = data.capacidad.unidad || '';
+      } else {
+        metricCapacityValue.textContent = 'N/D';
+        metricCapacityUnit.textContent  = 'No detectado';
+      }
+
+      if (data.fechaProcesamiento) {
+        const fecha = new Date(data.fechaProcesamiento);
+        metricTime.textContent = fecha.toLocaleTimeString('es-MX', {
+          hour: '2-digit', minute: '2-digit', second: '2-digit'
+        });
+      }
+
+      // ── JSON formateado y coloreado ────────────────────────────────────────
+      jsonOutputWrapper.style.display = 'block';
+      jsonOutput.innerHTML = syntaxHighlightJSON(JSON.stringify(data, null, 2));
+
+      // Copiar al portapapeles
+      btnCopy.style.display = 'block';
+      btnCopy._data = data;
+    }
+
+    /**
+     * Colorea la sintaxis del JSON usando spans con clases CSS.
+     * Reemplaza el texto crudo del OCR si es muy largo para no saturar la vista.
+     * @param {string} jsonStr - JSON serializado como string
+     * @returns {string} HTML con spans coloreados
+     */
+    function syntaxHighlightJSON(jsonStr) {
+      return jsonStr.replace(
+        /("(\\u[a-zA-Z0-9]{4}|\\[^u]|[^\\"])*"(\s*:)?|\b(true|false|null)\b|-?\d+(?:\.\d*)?(?:[eE][+-]?\d+)?)/g,
+        (match) => {
+          if (/^"/.test(match)) {
+            if (/:$/.test(match)) return `<span class="json-key">${escapeHtml(match)}</span>`;
+            return `<span class="json-string">${escapeHtml(match)}</span>`;
+          }
+          if (/true|false/.test(match)) return `<span class="json-bool">${match}</span>`;
+          if (/null/.test(match))       return `<span class="json-null">${match}</span>`;
+          return `<span class="json-number">${match}</span>`;
+        }
+      );
+    }
+
+    /** Escapa caracteres HTML para evitar XSS en el output del servidor */
+    function escapeHtml(str) {
+      return str
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    /** Resetea el panel de resultados al estado inicial */
+    function resetResultsPanel() {
+      setUIState('idle');
+      resultsPlaceholder.style.display = 'flex';
+    }
+
+    // ── Copiar al portapapeles ────────────────────────────────────────────────
+    btnCopy.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(JSON.stringify(btnCopy._data, null, 2));
+        const originalText = btnCopy.textContent;
+        btnCopy.textContent = '✅ Copiado';
+        setTimeout(() => { btnCopy.textContent = originalText; }, 2000);
+      } catch (e) {
+        console.error('Error al copiar:', e);
+      }
+    });
+  </script>
+</body>
+</html>

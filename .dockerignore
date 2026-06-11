@@ -1,0 +1,42 @@
+# =============================================================================
+# .dockerignore — Archivos excluidos del contexto de build de Docker
+# =============================================================================
+# Similar al .gitignore, este archivo evita que Docker copie archivos
+# innecesarios al contexto de build, lo que:
+#   1. Reduce el tiempo de transferencia del contexto al daemon de Docker.
+#   2. Evita que node_modules locales (compilados para el host) sobreescriban
+#      los que se instalan dentro del contenedor (compilados para Linux).
+#   3. Evita que imágenes de uploads/ se incluyan innecesariamente en la imagen.
+# =============================================================================
+
+# ─── Dependencias (se instalan dentro del contenedor) ────────────────────────
+node_modules
+npm-debug.log
+.npm
+
+# ─── Build artifacts (se compilan dentro del contenedor) ─────────────────────
+dist/
+
+# ─── Archivos subidos (montados como volumen, no como parte de la imagen) ─────
+uploads/
+
+# ─── Control de versiones ────────────────────────────────────────────────────
+.git
+.gitignore
+
+# ─── Archivos de entorno locales (nunca deben ir a una imagen Docker) ─────────
+.env
+.env.local
+.env.*.local
+
+# ─── Logs ────────────────────────────────────────────────────────────────────
+*.log
+logs/
+
+# ─── Cobertura de tests ───────────────────────────────────────────────────────
+coverage/
+
+# ─── Docker mismo (evitar referencias circulares) ────────────────────────────
+Dockerfile
+docker-compose.yml
+.dockerignore
